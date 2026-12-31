@@ -29,6 +29,9 @@ public. No key is in it, and it needs none: each caller hands its own over. **It
 and GitHub follows no redirect there, so a rename or a transfer stops every caller at once. To move it, make the new place first,
 move the callers one by one, and leave the old one standing. That is how this one began: the code came from an earlier repository.
 
+**Main changes only by a reviewed pull request,** for everybody, admins included. An admin of this repository can still switch that rule off.
+Nobody does, and the repository's history of rules shows it if somebody did.
+
 `HANDLER_DRY=1 node handler.mjs <event.json>` says what it would do and changes nothing; it needs `LINEAR_APP` to look the
 issue up.
 
