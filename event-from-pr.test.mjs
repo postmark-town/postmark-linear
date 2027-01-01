@@ -8,7 +8,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { asked, eventOf, readPr } from './event-from-pr.mjs';
+import { asked, eventOf, readPr, textIsOurs } from './event-from-pr.mjs';
 import { handle, prOf } from './handler.mjs';
 
 const REPO = 'postmark-town/postmark-world';
@@ -29,6 +29,22 @@ test('each word moves the issue as the event inside the repository does', async 
   assert.deepEqual(await moves('edited', {}, 'Building'), []);
   assert.deepEqual(await moves('merged', MERGED, 'In Review'), ['Awaiting Settlement']);
   assert.equal(of('merged', MERGED).event.action, 'closed', "GitHub's own word for a merge");
+});
+
+test('a merge that somebody moved first is silent, and nothing is written twice', async () => {
+  for (const [base, state] of [['main', 'Awaiting Settlement'], ['train/2026-w43', 'On the Train'], ['project/a-slug', 'Done']]) assert.deepEqual(await moves('merged', { ...MERGED, base: { ref: base, repo: { full_name: REPO } } }, state), [], base);
+});
+
+test('the text counts only as one of our own authors left it', async () => {
+  const by = (login, __typename = 'User') => textIsOurs({ lastEditedAt: 'x', editor: login && { __typename, login } });
+  assert.deepEqual([textIsOurs({ lastEditedAt: null, editor: null }), by('bevel-starforge', 'Bot'), by('wright-starforge')], [true, true, true]);
+  assert.deepEqual([by('somebody'), by(null), by('bevel-starforge'), by('wright-starforge', 'Bot'), by('somebody', 'Bot')], [false, false, false, false, false], 'a person who took an App\'s plain name is a stranger');
+  // a stranger\'s pull request needs no second read; one of ours does, and both reads have to show the same text
+  const asks = (bodies, edit = {}) => { let n = 0; const seen = []; return { seen, ask: async (url, o) => { seen.push(o.method ?? 'GET'); return { ok: true, status: 200, json: async () => (o.method ? { data: { repository: { pullRequest: { body: bodies[Math.min(n++, bodies.length - 1)], lastEditedAt: null, editor: null, ...edit } } } } : pr()) }; } }; };
+  const a = asks(['older', 'closes WLD-51']); assert.equal((await readPr({ repo: REPO, number: 51 }, { ask: a.ask, env: {} })).ours, true); assert.deepEqual(a.seen, ['GET', 'POST', 'GET', 'POST']);
+  await assert.rejects(readPr({ repo: REPO, number: 51 }, { ask: asks(['other']).ask, env: {} }), /its text changed while it was read/);
+  const s = []; assert.equal((await readPr({ repo: REPO, number: 51 }, { env: {}, ask: async (_u, o) => { s.push(o.method); return { ok: true, json: async () => pr({ user: { login: 'somebody' } }) }; } })).ours, true); assert.deepEqual(s, [undefined]);
+  await assert.rejects(readPr({ repo: REPO, number: 51 }, { env: {}, ask: async (_u, o) => (o.method ? { ok: true, status: 200, json: async () => ({ errors: [{}] }) } : { ok: true, json: async () => pr() }) }), /doesn't say who edited/);
 });
 
 test('a start that comes late never undoes what came after it', () => {
@@ -54,20 +70,26 @@ test('what the starter says is checked before it goes into an address', () => {
 });
 
 test('run as the job runs it: the file and go=true, go=false when overtaken, and an error that stops the job', async () => {
-  const answers = { 51: [200, pr(MERGED)], 52: [200, pr({ number: 52 })], 53: [500, {}] }, seen = [];
-  const server = createServer((q, s) => { const [code, body] = answers[q.url.split('/').at(-1)] ?? [404, {}]; seen.push([q.url, q.headers.authorization]); s.writeHead(code, { 'content-type': 'application/json' }); s.end(JSON.stringify(body)); });
+  const answers = { 51: [200, pr(MERGED)], 52: [200, pr({ number: 52 })], 53: [500, {}], 55: [200, pr({ ...MERGED, number: 55 })], graphql: [200, {}] }, seen = [];
+  const server = createServer(async (q, s) => {
+    let sent = ''; for await (const c of q) sent += c;
+    const edited = sent && JSON.parse(sent).variables.n === 55 ? { lastEditedAt: 'x', editor: { __typename: 'User', login: 'somebody' } } : { lastEditedAt: null, editor: null };
+    answers.graphql = [200, { data: { repository: { pullRequest: { body: 'closes WLD-51', ...edited } } } }];
+    const [code, body] = answers[q.url.split('/').at(-1)] ?? [404, {}]; seen.push([q.url, q.headers.authorization]); s.writeHead(code, { 'content-type': 'application/json' }); s.end(JSON.stringify(body)); });
   await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
   const dir = mkdtempSync(join(tmpdir(), 'event-from-pr-'));
   const run = (n) => new Promise((ok) => {
     const out = join(dir, `${n}.json`), output = join(dir, `${n}.out`);
-    const c = spawn(process.execPath, [fileURLToPath(new URL('./event-from-pr.mjs', import.meta.url)), '--repo', REPO, '--pr', String(n), '--happened', 'merged', '--out', out], { env: { ...process.env, GITHUB_API_URL: `http://127.0.0.1:${server.address().port}`, GITHUB_TOKEN: 'made-up', GITHUB_OUTPUT: output } });
-    c.on('exit', (code) => ok({ code, file: existsSync(out) ? JSON.parse(readFileSync(out, 'utf8')) : null, go: existsSync(output) ? readFileSync(output, 'utf8') : null }));
+    const c = spawn(process.execPath, [fileURLToPath(new URL('./event-from-pr.mjs', import.meta.url)), '--repo', REPO, '--pr', String(n), '--happened', 'merged', '--out', out], { env: { ...process.env, GITHUB_API_URL: `http://127.0.0.1:${server.address().port}`, GITHUB_GRAPHQL_URL: `http://127.0.0.1:${server.address().port}/graphql`, GITHUB_TOKEN: 'made-up', GITHUB_OUTPUT: output } });
+    let said = ''; c.stdout.on('data', (d) => { said += d; }); run.said = () => said;
+    c.on('close', (code) => ok({ code, file: existsSync(out) ? JSON.parse(readFileSync(out, 'utf8')) : null, go: existsSync(output) ? readFileSync(output, 'utf8') : null }));
   });
   try {
     const good = await run(51);
     assert.deepEqual([good.code, good.go, good.file.action, good.file.repository.full_name, good.file.pull_request.merged_by.login], [0, 'go=true\n', 'closed', REPO, 'wright-starforge']);
     assert.deepEqual(seen[0], [`/repos/${REPO}/pulls/51`, 'Bearer made-up']);
     assert.deepEqual(await run(52), { code: 0, file: null, go: 'go=false\n' });
+    assert.deepEqual(await run(55), { code: 0, file: null, go: 'go=false\n' }); assert.equal(run.said(), `${REPO}#55: nothing to take\n`, 'and the log names nobody');
     for (const n of [53, 54]) assert.deepEqual(await run(n), { code: 2, file: null, go: null });
   } finally { server.close(); }
   await assert.rejects(readPr({ repo: REPO, number: 1 }, { ask: async () => { throw new Error('no line'); } }), /no line/);
