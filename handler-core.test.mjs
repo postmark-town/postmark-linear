@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
-import { decide, doneLine, branchKey, pathsOf, routeOf, rungOf, DONE_STATES, previousTag, tagKind, prNumbersOf, tagIntents, decideTag, hasReleaseTags, tagOf, townCodePath, isProjectBase, isJoin, joinIntents, decideJoin, RED_ZONE, PROJECT_DONE_WORDS } from './handler-core.mjs';
+import { decide, doneLine, branchKey, pathsOf, routeOf, rungOf, DONE_STATES, previousTag, tagKind, liveAtTag, SITE_BUILD, prNumbersOf, tagIntents, decideTag, hasReleaseTags, tagOf, townCodePath, isProjectBase, isJoin, joinIntents, decideJoin, RED_ZONE, PROJECT_DONE_WORDS } from './handler-core.mjs';
 
 const pr = (o = {}) => ({ repo: 'postmark-town/postmark-office', number: 51, base: 'train/2026-w43', draft: false, merged: false, author: 'bevel-starforge[bot]', mergedBy: 'wright-starforge', files: null, headRef: 'wld-51-fix', title: 'A fix', body: 'Fixes the thing.\n\ncloses WLD-51\n', ...o });
 const issue = (state, key = 'WLD-51') => ({ key, state });
@@ -719,6 +719,22 @@ test('tag mode: the red zone is never left, and a state no hotfix waits in is a 
   for (const s of RED) { const r = tagOn(s); assert.equal(r.move, null, s); assert.match(r.note, new RegExp(`stays in ${s}`), s); }
   for (const s of ['Backlog', 'Ready', 'Queued']) { const r = tagOn(s); assert.equal(r.move, null, s); assert.match(r.note, /set it by hand/, s); }
   assert.deepEqual(tagOn('Some New State').move, null);
+});
+test('a website tag is cut and not live: nothing moves from any state, and no word says it is live (POS-1325)', () => {
+  assert.deepEqual(['postmark-town/postmark-site', 'postmark-town/postmark-office'].map(liveAtTag), [false, true]);
+  assert.match(hotfixNoteFor('WLD-51', { repo: 'postmark-town/postmark-site', files: ['src/lib/b.ts'] }), /Hotfixed is set when https:\/\/postmark\.town\/build\.json names its tag/, 'and the merge promises no more');
+  assert.match(hotfixNoteFor(), /Hotfixed is set at its tag, by the handler/);
+  const at = (s, kind) => decideTag({ tag: 'release/y1-w31.1', pr: hf({ repo: 'postmark-town/postmark-site' }), issue: issue(s), kind, live: false });
+  const open = ['Building', 'In Review', 'On the Train', 'Awaiting Settlement'];
+  for (const s of [...open, ...RED, 'Backlog', 'Ready', 'Queued', 'Some New State']) for (const kind of ['closes', 'unsure']) {
+    const r = at(s, kind); assert.equal(r.move, null, s);
+    assert.match(r.note, /^release\/y1-w31\.1 is cut and being built, and contains postmark-site#1122, /, s); assert.doesNotMatch(r.note, /1 is live|is Hotfixed/, s);
+    assert.ok(r.note.includes(`It is live when ${SITE_BUILD} names it;`) && /Hotfixed|by hand/.test(r.note), s);
+  }
+  for (const s of open) assert.match(at(s).note, new RegExp(`WLD-51 stays in ${s}\\..*WLD-51 goes to Hotfixed then\\.$`));
+  for (const s of [...DONE_STATES, 'Canceled', 'Duplicate']) assert.deepEqual(at(s), { move: null, note: null }, s);
+  // said the other way, as our watcher asks once the website has it: the move, as for the office
+  assert.equal(decideTag({ tag: 't', pr: hf({ repo: 'postmark-town/postmark-site' }), issue: issue('In Review') }).move, 'Hotfixed');
 });
 test('tag mode: a missing issue is nothing', () => assert.deepEqual(decideTag({ tag: 't', pr: hf(), issue: null }), { move: null, note: null }));
 test('tag mode: only office and site cut release tags (the town is live on merge and has none)', () => {

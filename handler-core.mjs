@@ -136,7 +136,7 @@ export const takesMain = (pr) => /^take-main\//i.test(String(pr.headRef ?? '')) 
 
 // The handler's own note for a merge into main that is a hotfix (office, site, town). It is also how a later train copy
 // of the same issue knows a hotfix is already on main (STAR-203 rule 2), so the words live in one place.
-const hotfixNote = (pr, key) => `${label(pr)} merged to ${pr.base} as a hotfix and closes ${key}; Hotfixed is set at its tag, by the handler (SHIPPING § 5). The state holds.`;
+const hotfixNote = (pr, key) => `${label(pr)} merged to ${pr.base} as a hotfix and closes ${key}; Hotfixed is set ${liveAtTag(pr.repo) ? 'at its tag, by the handler' : `when ${SITE_BUILD} names its tag`} (SHIPPING § 5). The state holds.`;
 // Only for the repos with release tags (office, site), and only this repo's own note: a site hotfix note must not hold an
 // office train PR (Truey, STAR-203). The note starts with `label(pr)`, so the match is anchored on `<repo>#<n>`.
 const repoName = (repo) => String(repo).replace(/^postmark-town\//, '');
@@ -311,6 +311,14 @@ export function decide({ event, pr, issue }) {
  *  live on merge), and Hotfixed is set at the merge there. */
 export const hasReleaseTags = (repo) => ['postmark-office', 'postmark-site'].includes(repoName(repo));
 
+/** What says which release of the website visitors have (`code_ref`). */
+export const SITE_BUILD = 'https://postmark.town/build.json';
+/** Whether a repo's release tag is live as soon as it's pushed. The office's is, within half a minute. The website's isn't: the live
+ *  server builds it at its own refresh, 25 to 50 minutes later. So at its tag nothing moves and nothing says "live" (POS-1325); our
+ *  rig's watcher makes the move once SITE_BUILD names the tag (starforge-rig windows/watcher/hops-live.mjs). It carries this file,
+ *  byte for byte, and asks decideTag as it stands, with `live` true. */
+export const liveAtTag = (repo) => repoName(repo) !== 'postmark-site';
+
 /** The release tag a push event made ("release/2026-w47.18"), or null: not a release tag, a deletion, or a PR event. */
 export function tagOf(ev) {
   if (ev?.pull_request || ev?.deleted || typeof ev?.ref !== 'string' || !ev.ref.startsWith('refs/tags/release/')) return null;
@@ -407,11 +415,18 @@ export function decideJoin({ join, pr, issue, kind = 'closes' }) {
 // the states a hotfix waits in until its tag; anything else is a hand's (a note says so)
 const HOTFIX_FROM = new Set(['Building', 'In Review', 'On the Train', 'Awaiting Settlement']);
 
-/** What a live tag does to one issue its PR named: { move, note }. */
-export function decideTag({ tag, pr, issue, kind = 'closes' }) {
+/** What a tag does to one issue its PR named: { move, note }. `live` false: it is cut, and nobody has it yet, so nothing moves. */
+export function decideTag({ tag, pr, issue, kind = 'closes', live = true }) {
   if (!issue) return { move: null, note: null };
   const key = issue.key, s = issue.state;
   if (DONE_STATES.has(s) || s === 'Canceled' || s === 'Duplicate') return { move: null, note: null };
+  if (!live) {
+    const cut = `${tag} is cut and being built, and contains ${label(pr)}, `, then = `It is live when ${SITE_BUILD} names it;`;
+    if (kind === 'unsure') return { move: null, note: `${cut}an unsure hotfix for ${key} (it did not say it finishes it): ${key} stays in ${s}. ${then} Hotfixed then, if it finishes it.` };
+    if (RED_ZONE.has(s)) return { move: null, note: `${cut}a hotfix that closes ${key}, but ${key} stays in ${s} (red zone: only a hand moves it out). ${then} Hotfixed is what it should read then.` };
+    if (HOTFIX_FROM.has(s)) return { move: null, note: `${cut}a hotfix that closes ${key}: ${key} stays in ${s}. ${then} ${key} goes to Hotfixed then.` };
+    return { move: null, note: `${cut}a hotfix that closes ${key}, but ${key} is in ${s}, not Building, In Review, On the Train or Awaiting Settlement, so nothing will move. ${then} set it by hand then.` };
+  }
   // an unsure says nothing about finishing (TRACKING: "unsure: no move"): a note only, whatever the state
   if (kind === 'unsure') return { move: null, note: `${tag} is live and contains ${label(pr)}, an unsure hotfix for ${key} (it did not say it finishes it): ${key} stays in ${s}; Hotfixed if it finishes it.` };
   const what = `${tag} is live and contains ${label(pr)}, a hotfix that closes ${key}`;
