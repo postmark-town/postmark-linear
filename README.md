@@ -38,7 +38,8 @@ issue up.
 **For a repository that doesn't call the handler itself:** `event-from-pr.mjs` reads one public pull request and
 writes the event `handler.mjs` takes. Somebody says which pull request and what happened (`opened`, `ready_for_review`,
 `converted_to_draft`, `edited` or `merged`); everything else comes from GitHub. When the pull request no longer stands as the word
-says, it writes nothing and answers `go=false`, so that a late start never undoes a newer move. It takes the text only as one of our own authors left it. The job that runs it needs the
+says, it writes nothing and answers `go=false`, so that a late start never undoes a newer move. It takes the text only as one of our own
+authors left it, and when a Project joined a train the handler asks the same of each pull request inside. The job that runs it needs the
 `done line` step too, as the reusable workflow has it.
 
 The handler's Linear app user is **handler meepling** (`134f09b4-b96c-4156-8f12-2c33a5d1ab48`), so its moves and notes read

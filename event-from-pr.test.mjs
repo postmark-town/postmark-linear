@@ -8,8 +8,8 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { asked, eventOf, joined, readPr, textIsOurs } from './event-from-pr.mjs';
-import { handle, prOf } from './handler.mjs';
+import { asked, eventOf, readPr, textIsOurs } from './event-from-pr.mjs';
+import { handle, joinPrsWith, prOf, textIsOursIn } from './handler.mjs';
 
 const REPO = 'postmark-town/postmark-world';
 const pr = (o = {}) => ({
@@ -47,10 +47,28 @@ test('the text counts only as one of our own authors left it', async () => {
   await assert.rejects(readPr({ repo: REPO, number: 51 }, { env: {}, ask: async (_u, o) => (o.method ? { ok: true, status: 200, json: async () => ({ errors: [{}] }) } : { ok: true, json: async () => pr() }) }), /doesn't say who edited/);
 });
 
-test('a Project that joined a train is not taken: the handler would believe the text of every pull request inside it', () => {
-  const p = (head, base, o = MERGED) => pr({ ...o, head: { ref: head, sha: 'a', repo: { full_name: REPO } }, base: { ref: base, repo: { full_name: REPO } } });
-  assert.equal(joined(p('project/a-slug', 'train/2026-w43')), true);
-  for (const q of [p('project/a-slug', 'main'), p('wld-51-fix', 'train/2026-w43'), p('wld-51-fix', 'project/a-slug'), p('project/a-slug', 'train/2026-w43', {})]) assert.equal(joined(q), false);
+test('a Project that joined a train: each one inside counts only as one of ours left it, the others go on, and the log names nobody', async () => {
+  // #60 is ours and stands; #61 was edited last by a stranger, to another issue; who edited #62 last can't be read; #63 isn't ours, and nobody asks
+  const inside = { 60: { body: 'closes WLD-60' }, 61: { body: 'closes WLD-99' }, 62: { body: 'closes WLD-62' }, 63: { body: 'closes WLD-63', user: { login: 'somebody' } } };
+  const one = (n) => pr({ ...MERGED, number: n, ...inside[n], head: { ref: 'a-branch', sha: 'c', repo: { full_name: REPO } }, base: { ref: 'project/a-slug', repo: { full_name: REPO } } });
+  const join = { ...MERGED, number: 51, body: 'no line of its own', head: { ref: 'project/a-slug', sha: 'hhh', repo: { full_name: REPO } }, base: { ref: 'train/2026-w43', repo: { full_name: REPO } }, merge_commit_sha: 'mmm' };
+  const api = async (path) => (/git\/commits\//.test(path) ? { parents: [{ sha: 'ppp' }] } : /compare/.test(path) ? { ahead_by: 4, commits: Object.keys(inside).map((n) => ({ commit: { message: `Merge pull request #${n} from a/b` } })) } : one(Number(path.split('/').at(-1))));
+  const asked_ = [], ask = async (url, o) => {
+    if (!o.method) return { ok: true, json: async () => one(Number(url.split('/').at(-1))) };
+    const n = JSON.parse(o.body).variables.n; asked_.push(n);
+    return n === 62 ? { ok: false, status: 502 } : { ok: true, json: async () => ({ data: { repository: { pullRequest: { body: inside[n].body, ...(n === 61 ? { lastEditedAt: 'x', editor: { __typename: 'User', login: 'somebody' } } : { lastEditedAt: null, editor: null }) } } } }) };
+  };
+  const joinOf = async (ev, deps = {}) => { const L = linear('In Review'), read = [], log = []; await handle(ev, { linear: { ...L, issue: (k) => { read.push(k); return L.issue(k); } }, joinPrs: (p) => joinPrsWith(api, p), ...deps }, { log: (s) => log.push(s) }); return { read, log, moved: L.calls.filter((c) => c === 'On the Train').length }; };
+  const ev = eventOf({ repo: REPO, number: 51, happened: 'merged' }, pr(join)).event, textOurs = (p) => textIsOursIn(p, { ask, env: {} });
+  const r = await joinOf(ev, { textOurs });
+  assert.deepEqual([r.read, r.moved, asked_], [['WLD-60'], 1, [60, 61, 62]], 'the stranger\'s issue and the unread one are not even looked up');
+  assert.deepEqual(r.log.filter((l) => /nothing to take/.test(l)), ['nothing to take', 'nothing to take']); assert.doesNotMatch(r.log.join('\n'), /WLD-99|WLD-62|#61|#62|somebody/);
+  await assert.rejects(joinOf(ev), /nobody can say who left the texts/, 'told to ask, and with nobody to ask, it stops');
+  // a repository that calls the handler itself goes on as before: nobody is asked
+  asked_.length = 0; const { only_our_texts: _, ...own } = ev; const before = await joinOf(own, { textOurs });
+  assert.deepEqual([before.read, before.moved, asked_], [['WLD-60', 'WLD-99', 'WLD-62'], 3, []]);
+  // the words the handler read have to be the ones that were asked about
+  assert.equal(await textIsOursIn({ ...prOf({ action: 'closed', repository: { full_name: REPO }, pull_request: one(60) }), body: 'closes WLD-1' }, { ask, env: {} }), false);
 });
 
 test('a start that comes late never undoes what came after it', () => {
@@ -76,7 +94,7 @@ test('what the starter says is checked before it goes into an address', () => {
 });
 
 test('run as the job runs it: the file and go=true, go=false when overtaken, and an error that stops the job', async () => {
-  const answers = { 51: [200, pr(MERGED)], 52: [200, pr({ number: 52 })], 53: [500, {}], 55: [200, pr({ ...MERGED, number: 55 })], 56: [200, pr({ ...MERGED, number: 56, head: { ref: 'project/a-slug', sha: 'b', repo: { full_name: REPO } }, base: { ref: 'train/2026-w43', repo: { full_name: REPO } } })], graphql: [200, {}] }, seen = [];
+  const answers = { 51: [200, pr(MERGED)], 52: [200, pr({ number: 52 })], 53: [500, {}], 55: [200, pr({ ...MERGED, number: 55 })], graphql: [200, {}] }, seen = [];
   const server = createServer(async (q, s) => {
     let sent = ''; for await (const c of q) sent += c;
     const edited = sent && JSON.parse(sent).variables.n === 55 ? { lastEditedAt: 'x', editor: { __typename: 'User', login: 'somebody' } } : { lastEditedAt: null, editor: null };
@@ -93,10 +111,10 @@ test('run as the job runs it: the file and go=true, go=false when overtaken, and
   try {
     const good = await run(51);
     assert.deepEqual([good.code, good.go, good.file.action, good.file.repository.full_name, good.file.pull_request.merged_by.login], [0, 'go=true\n', 'closed', REPO, 'wright-starforge']);
+    assert.equal(good.file.only_our_texts, true, 'the handler is told to ask about those inside a join too');
     assert.deepEqual(seen[0], [`/repos/${REPO}/pulls/51`, 'Bearer made-up']);
     assert.deepEqual(await run(52), { code: 0, file: null, go: 'go=false\n' });
     assert.deepEqual(await run(55), { code: 0, file: null, go: 'go=false\n' }); assert.equal(run.said(), `${REPO}#55: nothing to take\n`, 'and the log names nobody');
-    assert.deepEqual(await run(56), { code: 0, file: null, go: 'go=false\n' }); assert.equal(run.said(), `${REPO}#56: nothing to take\n`);
     for (const n of [53, 54]) assert.deepEqual(await run(n), { code: 2, file: null, go: null });
   } finally { server.close(); }
   await assert.rejects(readPr({ repo: REPO, number: 1 }, { ask: async () => { throw new Error('no line'); } }), /no line/);

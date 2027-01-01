@@ -15,6 +15,8 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { decide, decideJoin, decideTag, hasReleaseTags, isJoin, issueKeyOf, joinIntents, pathsOf, previousTag, prNumbersOf, rungOf, tagIntents, tagOf, takesMain, namesItself, sayingOldNumber, RED_ZONE } from './handler-core.mjs';
 
+import { readPr } from './event-from-pr.mjs';
+
 const CONFIG = JSON.parse(readFileSync(new URL('./handler-config.json', import.meta.url), 'utf8'));
 
 /** The core's view of a GitHub pull_request(_target) event. A PR from a fork, or whose head repo is gone (a deleted
@@ -55,7 +57,7 @@ export async function handle(ev, deps, { dry = false, log = () => {} } = {}) {
   if (issue) r.note = sayingOldNumber(r.note, key, issue);
   const did = [];
   const failed = [];
-  if (event === 'closed' && pr.merged && isJoin(pr) && rungOf(pr.author) && rungOf(pr.mergedBy)) await joinMoves(pr, deps, client, { dry, did, failed, log });
+  if (event === 'closed' && pr.merged && isJoin(pr) && rungOf(pr.author) && rungOf(pr.mergedBy)) await joinMoves(pr, deps, client, { dry, did, failed, log, onlyOurTexts: ev.only_our_texts === true });
   if (issue && r.move) {
     const stateId = await (await client()).stateId(issue.teamId, r.move);
     if (!stateId) throw new Error(`team of ${issue.key} has no state "${r.move}"`);
@@ -126,12 +128,20 @@ export async function joinPrsWith(api, pr, opts = {}) {
 
 /** A merged join: each issue its range's PRs closed goes On the Train, with a note naming the join (POS-1358). Appends to did and
  *  failed; one failure (a team without the state) doesn't stop the others. */
-async function joinMoves(pr, deps, client, { dry, did, failed, log }) {
+async function joinMoves(pr, deps, client, { dry, did, failed, log, onlyOurTexts }) {
   if (!deps.joinPrs) { did.push(`${pr.headRef} joined ${pr.base}, but no range reader was given; a hand moves the issues`); return; }
   const { prs, why, skipped = [] } = await deps.joinPrs(pr);
   for (const s of skipped) log(s);
   if (why) { did.push(why); return; }
-  for (const { key, pr: built, kind } of joinIntents({ join: pr, prs })) {
+  // an event from outside the repository (event-from-pr.mjs): there somebody else may have edited a text inside since. The log is
+  // public, so it doesn't say whose
+  let taken = prs;
+  if (onlyOurTexts) {
+    if (!deps.textOurs) throw new Error('nobody can say who left the texts inside this join');
+    taken = [];
+    for (const p of prs) if (await deps.textOurs(p)) taken.push(p); else log('nothing to take');
+  }
+  for (const { key, pr: built, kind } of joinIntents({ join: pr, prs: taken })) {
     try {
       const issue = await (await client()).issue(key);
       if (!issue && namesItself(built, key)) throw new Error(`not found on Linear (#${built.number} names it)`);
@@ -149,6 +159,11 @@ async function joinMoves(pr, deps, client, { dry, did, failed, log }) {
       }
     } catch (e) { failed.push(`${key}: ${e.message}`); }
   }
+}
+
+/** Whether a pull request the handler has read stands as one of ours left it, and in the words it read. What can't be read isn't ours. */
+export async function textIsOursIn(pr, opts = {}) {
+  try { const { p, ours } = await readPr({ repo: pr.repo, number: pr.number }, opts); return ours && (p.body ?? '') === pr.body; } catch { return false; }
 }
 
 /**
@@ -289,7 +304,7 @@ if (isMain) {
     try {
       const linear = () => linearClient(process.env, { log });
       r = tagOf(ev) ? await handleTag(ev, { linear, tagPrs: (repo, tag) => tagPrsWith(githubApi, repo, tag) }, { dry, log })
-        : await handle(ev, { linear, files: prFiles, joinPrs: (pr) => joinPrsWith(githubApi, pr) }, { dry, log });
+        : await handle(ev, { linear, files: prFiles, joinPrs: (pr) => joinPrsWith(githubApi, pr), textOurs: (pr) => textIsOursIn(pr) }, { dry, log });
     } catch (e) {
       console.error(`handler: ${e.message}`);
       summary([`**the handler failed to act** (${dry ? 'dry' : 'live'}): ${e.message}`, ...lines.map((l) => `- ${l}`)]);
