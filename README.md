@@ -39,8 +39,9 @@ issue up.
 writes the event `handler.mjs` takes. Somebody says which pull request and what happened (`opened`, `ready_for_review`,
 `converted_to_draft`, `edited` or `merged`); everything else comes from GitHub. When the pull request no longer stands as the word
 says, it writes nothing and answers `go=false`, so that a late start never undoes a newer move. It takes the text only as one of our own
-authors left it, and when a Project joined a train the handler asks the same of each pull request inside. The job that runs it needs the
-`done line` step too, as the reusable workflow has it.
+authors left it, and when a Project joined a train the handler asks the same of each pull request inside. When GitHub doesn't answer about
+one of those, that one moves nothing, the others go on, and the run ends red with its number: start it again, and nothing is moved or noted
+twice. The job that runs it needs the `done line` step too, as the reusable workflow has it.
 
 The handler's Linear app user is **handler meepling** (`134f09b4-b96c-4156-8f12-2c33a5d1ab48`), so its moves and notes read
 as the handler's, never a hand's. Every run mints with the same scopes (`read,write`): Linear returns the live token for
@@ -56,7 +57,8 @@ exists.
 
 ## What fails, and what that means
 The job has two steps. **`linear`** fails only when the handler could not act: Linear down for longer than about a minute, a bad
-secret or none, an unknown state, or a release tag or a join whose PR names an issue Linear doesn't have. That is the alarm, and
+secret or none, an unknown state, a release tag or a join whose PR names an issue Linear doesn't have, or a pull
+request inside a join that GitHub didn't answer about. That is the alarm, and
 the job summary says why. **`done line`** fails when the PR's done line needs fixing, which is the PR author's to fix and never
 an alarm.
 

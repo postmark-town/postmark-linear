@@ -134,12 +134,16 @@ async function joinMoves(pr, deps, client, { dry, did, failed, log, onlyOurTexts
   for (const s of skipped) log(s);
   if (why) { did.push(why); return; }
   // an event from outside the repository (event-from-pr.mjs): there somebody else may have edited a text inside since. The log is
-  // public, so it doesn't say whose
+  // public, so it doesn't say whose. One that can't be read moves nothing, and the run ends red naming it: started again, it takes
+  // that one, and the others are there already
   let taken = prs;
   if (onlyOurTexts) {
     if (!deps.textOurs) throw new Error('nobody can say who left the texts inside this join');
     taken = [];
-    for (const p of prs) if (await deps.textOurs(p)) taken.push(p); else log('nothing to take');
+    for (const p of prs) {
+      try { if (await deps.textOurs(p)) taken.push(p); else log('nothing to take'); }
+      catch (e) { failed.push(`#${p.number} inside this join couldn't be read, so it moved nothing; start this run again (${e.message})`); }
+    }
   }
   for (const { key, pr: built, kind } of joinIntents({ join: pr, prs: taken })) {
     try {
@@ -161,9 +165,13 @@ async function joinMoves(pr, deps, client, { dry, did, failed, log, onlyOurTexts
   }
 }
 
-/** Whether a pull request the handler has read stands as one of ours left it, and in the words it read. What can't be read isn't ours. */
+/** Whether a pull request the handler has read stands as one of ours left it. Throws when GitHub doesn't say, asked twice, or when
+ *  the words aren't the ones the handler read. */
 export async function textIsOursIn(pr, opts = {}) {
-  try { const { p, ours } = await readPr({ repo: pr.repo, number: pr.number }, opts); return ours && (p.body ?? '') === pr.body; } catch { return false; }
+  const read = () => readPr({ repo: pr.repo, number: pr.number }, opts);
+  const { p, ours } = await read().catch(read);
+  if (ours && (p.body ?? '') !== pr.body) throw new Error(`${pr.repo}#${pr.number}: its text changed while it was read`);
+  return ours;
 }
 
 /**

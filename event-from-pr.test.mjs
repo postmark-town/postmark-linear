@@ -47,28 +47,38 @@ test('the text counts only as one of our own authors left it', async () => {
   await assert.rejects(readPr({ repo: REPO, number: 51 }, { env: {}, ask: async (_u, o) => (o.method ? { ok: true, status: 200, json: async () => ({ errors: [{}] }) } : { ok: true, json: async () => pr() }) }), /doesn't say who edited/);
 });
 
-test('a Project that joined a train: each one inside counts only as one of ours left it, the others go on, and the log names nobody', async () => {
-  // #60 is ours and stands; #61 was edited last by a stranger, to another issue; who edited #62 last can't be read; #63 isn't ours, and nobody asks
+test('a Project that joined a train: each one inside counts only as one of ours left it; one that can\'t be read ends the run red, by its number, and a new start takes only that one', async () => {
+  // #60 is ours and stands; #61 was edited last by a stranger, to another issue; GitHub doesn't say who edited #62 last, asked twice; #63 isn't ours, and nobody asks
   const inside = { 60: { body: 'closes WLD-60' }, 61: { body: 'closes WLD-99' }, 62: { body: 'closes WLD-62' }, 63: { body: 'closes WLD-63', user: { login: 'somebody' } } };
   const one = (n) => pr({ ...MERGED, number: n, ...inside[n], head: { ref: 'a-branch', sha: 'c', repo: { full_name: REPO } }, base: { ref: 'project/a-slug', repo: { full_name: REPO } } });
   const join = { ...MERGED, number: 51, body: 'no line of its own', head: { ref: 'project/a-slug', sha: 'hhh', repo: { full_name: REPO } }, base: { ref: 'train/2026-w43', repo: { full_name: REPO } }, merge_commit_sha: 'mmm' };
   const api = async (path) => (/git\/commits\//.test(path) ? { parents: [{ sha: 'ppp' }] } : /compare/.test(path) ? { ahead_by: 4, commits: Object.keys(inside).map((n) => ({ commit: { message: `Merge pull request #${n} from a/b` } })) } : one(Number(path.split('/').at(-1))));
-  const asked_ = [], ask = async (url, o) => {
+  let down = Infinity; const asked_ = [], ask = async (url, o) => {
     if (!o.method) return { ok: true, json: async () => one(Number(url.split('/').at(-1))) };
     const n = JSON.parse(o.body).variables.n; asked_.push(n);
-    return n === 62 ? { ok: false, status: 502 } : { ok: true, json: async () => ({ data: { repository: { pullRequest: { body: inside[n].body, ...(n === 61 ? { lastEditedAt: 'x', editor: { __typename: 'User', login: 'somebody' } } : { lastEditedAt: null, editor: null }) } } } }) };
+    return n === 62 && down-- > 0 ? { ok: false, status: 502 } : { ok: true, json: async () => ({ data: { repository: { pullRequest: { body: inside[n].body, ...(n === 61 ? { lastEditedAt: 'x', editor: { __typename: 'User', login: 'somebody' } } : { lastEditedAt: null, editor: null }) } } } }) };
   };
   const joinOf = async (ev, deps = {}) => { const L = linear('In Review'), read = [], log = []; await handle(ev, { linear: { ...L, issue: (k) => { read.push(k); return L.issue(k); } }, joinPrs: (p) => joinPrsWith(api, p), ...deps }, { log: (s) => log.push(s) }); return { read, log, moved: L.calls.filter((c) => c === 'On the Train').length }; };
   const ev = eventOf({ repo: REPO, number: 51, happened: 'merged' }, pr(join)).event, textOurs = (p) => textIsOursIn(p, { ask, env: {} });
-  const r = await joinOf(ev, { textOurs });
-  assert.deepEqual([r.read, r.moved, asked_], [['WLD-60'], 1, [60, 61, 62]], 'the stranger\'s issue and the unread one are not even looked up');
-  assert.deepEqual(r.log.filter((l) => /nothing to take/.test(l)), ['nothing to take', 'nothing to take']); assert.doesNotMatch(r.log.join('\n'), /WLD-99|WLD-62|#61|#62|somebody/);
+  // Linear as it stays between two starts
+  const kept = {}, writes = [], stays = { issue: async (key) => { kept[key] ??= { id: key, key, teamId: 't', state: 'In Review', delegateId: null, handlerNotes: [] }; return structuredClone(kept[key]); }, stateId: async (_t, n) => n,
+    setState: async (k, s) => { kept[k].state = s; writes.push([k, s]); }, comment: async (k, b) => { kept[k].handlerNotes.push(b); writes.push([k, 'note']); }, setDelegate: async () => {} };
+  const log = [], start = () => handle(ev, { linear: stays, joinPrs: (p) => joinPrsWith(api, p), textOurs }, { log: (s) => log.push(s) });
+  await assert.rejects(start(), (e) => /#62 inside this join couldn't be read, so it moved nothing; start this run again \(.*HTTP 502\)/.test(e.message) && !/WLD-|#60|#61|#63|somebody/.test(e.message));
+  assert.deepEqual([Object.keys(kept), writes, asked_], [['WLD-60'], [['WLD-60', 'On the Train'], ['WLD-60', 'note']], [60, 61, 62, 62]], 'the others went on; the stranger\'s issue and the unread one are not even looked up');
+  assert.equal(log.filter((l) => l === 'nothing to take').length, 1); assert.doesNotMatch(log.join('\n'), /WLD-99|WLD-62|#61|somebody/);
+  // started again, and still down: red again, and nothing is written. Then GitHub answers: only the one that was missing moves
+  await assert.rejects(start(), /#62 inside/); assert.equal(writes.length, 2);
+  down = 0; await start(); await start();
+  assert.deepEqual(writes, [['WLD-60', 'On the Train'], ['WLD-60', 'note'], ['WLD-62', 'On the Train'], ['WLD-62', 'note']], 'each moved once and noted once, in four starts');
+  // one bad answer alone is nothing anybody has to hear of
+  down = 1; assert.equal((await joinOf(ev, { textOurs })).moved, 2);
   await assert.rejects(joinOf(ev), /nobody can say who left the texts/, 'told to ask, and with nobody to ask, it stops');
   // a repository that calls the handler itself goes on as before: nobody is asked
   asked_.length = 0; const { only_our_texts: _, ...own } = ev; const before = await joinOf(own, { textOurs });
   assert.deepEqual([before.read, before.moved, asked_], [['WLD-60', 'WLD-99', 'WLD-62'], 3, []]);
   // the words the handler read have to be the ones that were asked about
-  assert.equal(await textIsOursIn({ ...prOf({ action: 'closed', repository: { full_name: REPO }, pull_request: one(60) }), body: 'closes WLD-1' }, { ask, env: {} }), false);
+  await assert.rejects(textIsOursIn({ ...prOf({ action: 'closed', repository: { full_name: REPO }, pull_request: one(60) }), body: 'closes WLD-1' }, { ask, env: {} }), /#60: its text changed while it was read/);
 });
 
 test('a start that comes late never undoes what came after it', () => {
