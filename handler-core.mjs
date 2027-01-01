@@ -317,10 +317,18 @@ export function tagOf(ev) {
   return ev.ref.slice('refs/tags/'.length);
 }
 
-// release/2026-wNN or release/2026-wNN.k: the week, then the patch number (a bare week sorts before .1)
-const tagKey = (t) => { const m = /^release\/(\d{4})-w(\d{1,2})(?:\.(\d+))?$/.exec(String(t)); return m ? [Number(m[1]), Number(m[2]), Number(m[3] ?? 0)] : null; };
-const tagLess = (a, b) => { for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return a[i] < b[i]; return false; };
-/** The newest release tag before `tag` in names (week, then patch), or null. Names that aren't release tags are ignored. */
+// release/2026-wNN[.k] by the calendar, or release/y1-wNN[.k] by the town's age (POS-1574), as the office's and the site's
+// tools/week-names.mjs read them: every old name comes before every new one, then the year, the week and the patch number
+// (a bare week sorts before .1). A town year has 52 weeks
+const tagKey = (t) => {
+  const m = /^release\/(?:(\d{4})|y(\d{1,2}))-w(\d{1,2})(?:\.(\d+))?$/.exec(String(t)), week = Number(m?.[3]);
+  if (!m || (m[2] && (Number(m[2]) < 1 || week < 1 || week > 52))) return null;
+  return [m[2] ? 1 : 0, Number(m[1] ?? m[2]), week, Number(m[4] ?? 0)];
+};
+const tagLess = (a, b) => { for (let i = 0; i < 4; i++) if (a[i] !== b[i]) return a[i] < b[i]; return false; };
+/** What a release tag's name says: 'week' (the weekly ship's own), 'patch' (a later cut in its week), or null when it can't be read. */
+export const tagKind = (tag) => { const k = tagKey(tag); return k && (k[3] ? 'patch' : 'week'); };
+/** The newest release tag before `tag` in names, or null. Names that can't be read are ignored. */
 export function previousTag(tag, names) {
   const me = tagKey(tag);
   if (!me) return null;

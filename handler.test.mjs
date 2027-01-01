@@ -216,15 +216,26 @@ test('STAR-203 tag mode: a Linear team without a Hotfixed state fails the step (
   await assert.rejects(() => handleTag(tagEvent(), { linear: L, tagPrs: (repo, tag) => tagPrsWith(fakeApi(), repo, tag) }), /has no state "Hotfixed"/);
   assert.deepEqual(L.calls, []);
 });
-test('STAR-203 tag mode: no previous tag, or a ship-sized range, is a note and no Linear client', async () => {
+test('a tag that can\'t be read never ends green with nothing moved (POS-1325); only a week\'s own ship-sized range is a note', async () => {
   let made = 0;
   const linear = async () => { made += 1; return null; };
-  const none = await handleTag(tagEvent('release/2026-w40'), { linear, tagPrs: (repo, tag) => tagPrsWith(fakeApi(), repo, tag) });
-  assert.match(none.check.summary, /no previous release tag/);
-  const big = fakeApi({ [`/repos/${REPO}/compare/release%2F2026-w47.17...release%2F2026-w47.18`]: { ahead_by: 400, commits: Array.from({ length: 250 }, () => ({ commit: { message: 'x (#1)' } })) } });
-  const r = await handleTag(tagEvent(), { linear, tagPrs: (repo, tag) => tagPrsWith(big, repo, tag) });
-  assert.match(r.check.summary, /too many to read as a hotfix/);
+  const sized = { ahead_by: 400, commits: Array.from({ length: 250 }, () => ({ commit: { message: 'x (#1)' } })) };
+  const at = (tag, api = fakeApi()) => handleTag(tagEvent(tag), { linear, tagPrs: (repo, t) => tagPrsWith(api, repo, t) });
+  await assert.rejects(at('release/2026-w40'), /no previous release tag before release\/2026-w40, .*nothing was moved/);
+  for (const tag of ['release/week-31', 'release/y1-w53.1']) await assert.rejects(at(tag), /its name can't be read as a release .*nothing was moved/, tag);
+  await assert.rejects(at('release/2026-w47.18', fakeApi({ [`/repos/${REPO}/compare/release%2F2026-w47.17...release%2F2026-w47.18`]: sized })), /too many to read as a hotfix; a hand reads it; nothing was moved/);
+  const ship = await at('release/2026-w48', fakeApi({ [`/repos/${REPO}/compare/release%2F2026-w47.18...release%2F2026-w48`]: sized }));
+  assert.match(ship.check.summary, /too many to read as a hotfix/);
   assert.equal(made, 0);
+});
+test('the first hotfix after the town\'s weeks begin moves its issue, and so does the first one of its second year (POS-1574)', async () => {
+  for (const [was, tag] of [['release/2026-w54.3', 'release/y1-w31'], ['release/y1-w31', 'release/y1-w31.1'], ['release/y1-w52.2', 'release/y2-w1']]) {
+    const e = encodeURIComponent, api = fakeApi({ [`/repos/${REPO}/git/matching-refs/tags/release/`]: ['release/2026-w54', was, tag].map((t) => ({ ref: `refs/tags/${t}` })),
+      [`/repos/${REPO}/compare/${e(was)}...${e(tag)}`]: { ahead_by: 1, commits: [{ commit: { message: 'Fix the doorstep (#1122)' } }] } });
+    const L = stubLinear({ 'WLD-51': { state: 'In Review' } });
+    await handleTag(tagEvent(tag), { linear: L, tagPrs: (repo, t) => tagPrsWith(api, repo, t) });
+    assert.deepEqual(L.calls.map((c) => c[0]), ['state', 'comment'], tag); assert.match(L.calls[1][2], new RegExp(`^${tag.replace('.', '\\.')} is live`));
+  }
 });
 // Truey on 2262779: matching-refs returns every match in one answer and ignores page and per_page (168 refs on every page
 // in the live office), so a loop re-read them 30 times. It is read once, and the previous tag is found in that one answer.

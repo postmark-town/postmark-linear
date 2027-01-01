@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
-import { decide, doneLine, branchKey, pathsOf, routeOf, rungOf, DONE_STATES, previousTag, prNumbersOf, tagIntents, decideTag, hasReleaseTags, tagOf, townCodePath, isProjectBase, isJoin, joinIntents, decideJoin, RED_ZONE, PROJECT_DONE_WORDS } from './handler-core.mjs';
+import { decide, doneLine, branchKey, pathsOf, routeOf, rungOf, DONE_STATES, previousTag, tagKind, prNumbersOf, tagIntents, decideTag, hasReleaseTags, tagOf, townCodePath, isProjectBase, isJoin, joinIntents, decideJoin, RED_ZONE, PROJECT_DONE_WORDS } from './handler-core.mjs';
 
 const pr = (o = {}) => ({ repo: 'postmark-town/postmark-office', number: 51, base: 'train/2026-w43', draft: false, merged: false, author: 'bevel-starforge[bot]', mergedBy: 'wright-starforge', files: null, headRef: 'wld-51-fix', title: 'A fix', body: 'Fixes the thing.\n\ncloses WLD-51\n', ...o });
 const issue = (state, key = 'WLD-51') => ({ key, state });
@@ -668,6 +668,15 @@ test('tag mode: the previous release tag, by week then patch number (w47.9 < w47
   assert.equal(previousTag('release/2026-w46.3', TAGS), null);
   assert.equal(previousTag('release/2026-w47.9', ['release/2026-w47.9', 'release/2026-w47']), 'release/2026-w47');
   assert.equal(previousTag('release/not-a-week', TAGS), null);
+});
+test('the tag before this one, by either name: old before new, over the turn of the town\'s year, and never by text (POS-1574)', () => {
+  const both = ['release/2026-w9', 'release/2026-w52.19', 'release/2026-w54', 'release/2026-w54.2', 'release/2026-w54.10', 'release/y1-w31', 'release/y1-w31.1', 'release/y1-w31.2', 'release/y1-w31.10', 'release/y1-w32',
+    'release/y1-w52', 'release/y1-w52.3', 'release/y2-w1', 'release/y2-w1.1', 'release/y10-w1'];
+  // in this order, each one's predecessor is the one before it, whatever order the names come in
+  for (let i = 1; i < both.length; i++) assert.equal(previousTag(both[i], [...both].sort().reverse()), both[i - 1], both[i]);
+  assert.equal(previousTag('release/y1-w31.1', ['release/2026-w54.3', 'release/2026-w54']), 'release/2026-w54.3', 'also when the week\'s own tag was never cut');
+  assert.deepEqual(['release/2026-w54', 'release/y1-w31', 'release/2026-w54.1', 'release/y1-w31.1'].map(tagKind), ['week', 'week', 'patch', 'patch']);
+  for (const no of ['release/y0-w1', 'release/y1-w0', 'release/y1-w53', 'release/y100-w1', 'release/1-w31', 'release/y1-w31.', 'release/y1-w31-b', 'train/y1-w31', 'release/w31', '', null]) { assert.equal(tagKind(no), null, String(no)); assert.equal(previousTag(no, both), null, String(no)); }
 });
 test('tag mode: the PR numbers a commit range names (squash and merge subjects), once each, in order', () => {
   const commits = ['Fix the doorstep (#1122)', 'Merge pull request #1123 from postmark-town/hotfix/x', 'chore: no pr here', 'Fix the doorstep (#1122)', 'Revert "x (#9)" (#1130)', 'merge (#12) trailing'].map((message) => ({ commit: { message: `${message}\n\nbody (#999)` } }));
