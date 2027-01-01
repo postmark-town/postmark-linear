@@ -169,6 +169,14 @@ export const isProjectBase = (base) => /^project\/\S+$/.test(String(base ?? ''))
  *  PRs in the Project's range move to On the Train (joinIntents, decideJoin). */
 export const isJoin = (pr) => /^project\/\S+$/.test(String(pr.headRef ?? '')) && /^train\//.test(String(pr.base ?? ''));
 
+/** The state a finishing merge takes its issue to, or null when a hand or a tag sets it: the routes of `decide`'s last part, as one answer. */
+function goalOf(pr, issue) {
+  if (isProjectBase(pr.base)) return 'Done';
+  if (isTown(pr.repo) && isMainBase(pr.base) && !/^train\//.test(String(pr.headRef))) return !Array.isArray(pr.files) || !pr.files.length ? null : pr.files.some(townCodePath) ? 'Hotfixed' : 'Shipped';
+  const { to } = routeOf(pr.repo, pr.base, pr.files ?? null);
+  return to === 'On the Train' && hotfixOnMain(issue, pr.repo) ? null : to;
+}
+
 export function decide({ event, pr, issue }) {
   const none = (check = { ok: true, summary: 'nothing for Linear' }) => ({ move: null, note: null, ladder: null, check });
   if (pr.abandoned || (event === 'closed' && !pr.merged)) return none({ ok: true, summary: 'closed unmerged: nothing for Linear' });
@@ -250,6 +258,9 @@ export function decide({ event, pr, issue }) {
   if (kind === 'unsure') {
     return { move: null, ladder: rungOf(pr.author), check, note: `Unsure (${label(pr)} merged): does it finish ${key}? ${d.error ? `The PR had ${d.error}. ` : ''}Asking up the ladder; the state holds until someone is sure.` };
   }
+  // ALREADY WHERE THIS MERGE TAKES IT: the rig's watcher moves a finishing merge too, often first. Then there is nothing to set by
+  // hand and nothing to say
+  if (issue.state === goalOf(pr, issue)) return none({ ...check, summary: `${check.summary}; ${key} is ${issue.state} already` });
   if (DONE_STATES.has(issue.state)) {
     // a done state is never moved back (STAR-203): a hotfix's train copy merging after its tag lands here, and there is nothing to set by hand
     return { move: null, ladder: null, check, note: `${label(pr)} merged into ${pr.base} and closes ${key}, but ${key} is already ${issue.state}; the handler never moves a done state back, so it stays (a train copy of a hotfix lands here).` };
