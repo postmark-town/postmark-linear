@@ -11,12 +11,14 @@
 //
 // THE TEXT IS TAKEN ONLY AS ONE OF OUR OWN AUTHORS LEFT IT (handler-core.mjs § AUTHORS). Whoever may write in a repository may edit
 // anybody's pull request there, and the done line decides which issue moves. So the last edit has to be ours too.
+// A PROJECT THAT JOINED A TRAIN IS NOT TAKEN. The handler would then read the text of every pull request inside it, and nobody
+// has asked who left those. A hand moves their issues.
 //
 // Env: GITHUB_TOKEN (the job's own). GITHUB_OUTPUT when present: `go` is true or false.
 // Exit: 0 written, or nothing to take (go=false); 2 it couldn't be read, or the words are wrong.
 import { appendFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { rungOf } from './handler-core.mjs';
+import { isJoin, rungOf } from './handler-core.mjs';
 
 const ACTION = { opened: 'opened', ready_for_review: 'ready_for_review', converted_to_draft: 'converted_to_draft', edited: 'edited', merged: 'closed' };
 /** Whether the pull request still stands as the word says. */
@@ -49,6 +51,9 @@ const TEXT = 'query($o:String!,$r:String!,$n:Int!){ repository(owner:$o,name:$r)
  *  GitHub no longer names is nobody's. `t` is GraphQL's answer, which writes an App without its "[bot]". Pure. */
 export const textIsOurs = (t) => t.lastEditedAt == null || rungOf(t.editor?.__typename === 'Bot' ? `${t.editor.login}[bot]` : t.editor?.login) !== null;
 
+/** A Project's branch that was merged into a train. Pure. */
+export const joined = (p) => p.merged === true && isJoin({ headRef: p.head?.ref, base: p.base?.ref });
+
 /** The read itself: GitHub's single answer, with `textIsOurs` beside it. Both reads have to show the same text. `ask` is fetch. */
 export async function readPr({ repo, number }, { ask = fetch, env = process.env, tries = 3 } = {}) {
   for (let i = 1; ; i++) {
@@ -78,7 +83,7 @@ if (isMain) {
   try {
     const what = asked({ repo: arg('--repo'), number: arg('--pr'), happened: arg('--happened') }), out = arg('--out');
     if (!out) throw new Error('--out needs a file');
-    const { p, ours } = await readPr(what), { event: whole, overtaken } = eventOf(what, p), event = ours ? whole : null;
+    const { p, ours } = await readPr(what), { event: whole, overtaken } = eventOf(what, p), event = ours && !joined(p) ? whole : null;
     if (event) writeFileSync(out, JSON.stringify(event));
     console.log(overtaken ?? `${what.repo}#${what.number}: ${event ? what.happened : 'nothing to take'}`);
     go(Boolean(event));

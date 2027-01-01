@@ -8,7 +8,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { asked, eventOf, readPr, textIsOurs } from './event-from-pr.mjs';
+import { asked, eventOf, joined, readPr, textIsOurs } from './event-from-pr.mjs';
 import { handle, prOf } from './handler.mjs';
 
 const REPO = 'postmark-town/postmark-world';
@@ -47,6 +47,12 @@ test('the text counts only as one of our own authors left it', async () => {
   await assert.rejects(readPr({ repo: REPO, number: 51 }, { env: {}, ask: async (_u, o) => (o.method ? { ok: true, status: 200, json: async () => ({ errors: [{}] }) } : { ok: true, json: async () => pr() }) }), /doesn't say who edited/);
 });
 
+test('a Project that joined a train is not taken: the handler would believe the text of every pull request inside it', () => {
+  const p = (head, base, o = MERGED) => pr({ ...o, head: { ref: head, sha: 'a', repo: { full_name: REPO } }, base: { ref: base, repo: { full_name: REPO } } });
+  assert.equal(joined(p('project/a-slug', 'train/2026-w43')), true);
+  for (const q of [p('project/a-slug', 'main'), p('wld-51-fix', 'train/2026-w43'), p('wld-51-fix', 'project/a-slug'), p('project/a-slug', 'train/2026-w43', {})]) assert.equal(joined(q), false);
+});
+
 test('a start that comes late never undoes what came after it', () => {
   for (const [word, now, says] of [['converted_to_draft', {}, 'ready'], ['ready_for_review', { draft: true }, 'a draft'], ['ready_for_review', MERGED, 'merged'], ['opened', { state: 'closed' }, 'closed'], ['edited', MERGED, 'merged'], ['merged', {}, 'ready'], ['merged', { state: 'closed' }, 'closed']]) {
     const r = of(word, now);
@@ -70,7 +76,7 @@ test('what the starter says is checked before it goes into an address', () => {
 });
 
 test('run as the job runs it: the file and go=true, go=false when overtaken, and an error that stops the job', async () => {
-  const answers = { 51: [200, pr(MERGED)], 52: [200, pr({ number: 52 })], 53: [500, {}], 55: [200, pr({ ...MERGED, number: 55 })], graphql: [200, {}] }, seen = [];
+  const answers = { 51: [200, pr(MERGED)], 52: [200, pr({ number: 52 })], 53: [500, {}], 55: [200, pr({ ...MERGED, number: 55 })], 56: [200, pr({ ...MERGED, number: 56, head: { ref: 'project/a-slug', sha: 'b', repo: { full_name: REPO } }, base: { ref: 'train/2026-w43', repo: { full_name: REPO } } })], graphql: [200, {}] }, seen = [];
   const server = createServer(async (q, s) => {
     let sent = ''; for await (const c of q) sent += c;
     const edited = sent && JSON.parse(sent).variables.n === 55 ? { lastEditedAt: 'x', editor: { __typename: 'User', login: 'somebody' } } : { lastEditedAt: null, editor: null };
@@ -90,6 +96,7 @@ test('run as the job runs it: the file and go=true, go=false when overtaken, and
     assert.deepEqual(seen[0], [`/repos/${REPO}/pulls/51`, 'Bearer made-up']);
     assert.deepEqual(await run(52), { code: 0, file: null, go: 'go=false\n' });
     assert.deepEqual(await run(55), { code: 0, file: null, go: 'go=false\n' }); assert.equal(run.said(), `${REPO}#55: nothing to take\n`, 'and the log names nobody');
+    assert.deepEqual(await run(56), { code: 0, file: null, go: 'go=false\n' }); assert.equal(run.said(), `${REPO}#56: nothing to take\n`);
     for (const n of [53, 54]) assert.deepEqual(await run(n), { code: 2, file: null, go: null });
   } finally { server.close(); }
   await assert.rejects(readPr({ repo: REPO, number: 1 }, { ask: async () => { throw new Error('no line'); } }), /no line/);
