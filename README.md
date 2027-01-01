@@ -92,9 +92,9 @@ own.
 - **The website's tag moves nothing (POS-1325).** Visitors have it only when `https://postmark.town/build.json` names it in `code_ref`, 25 to
   50 minutes later. So each issue gets a note that the release is cut and being built, and stays where it is. The move to Hotfixed is made
   then, by our rig's watcher, with this repository's own rules (`decideTag`). The next point is the office's.
-- **Hotfixed at the tag (STAR-203).** The caller's `on: push: tags: ["release/*"]` fires on a hand-pushed release tag
-  (a tag pushed with `GITHUB_TOKEN`, the weekly ship's own, fires nothing: at a weekly ship the handler moves no issue,
-  and whoever runs the ship sets Shipped on what is On the Train). In office and site (the repos that cut
+- **Hotfixed at the tag (STAR-203).** The caller's `on: push: tags: ["release/*"]` fires on a release tag, a
+  hotfix's and the weekly ship's alike. The ship's is often too big to read, and then the run only says so;
+  whoever runs the ship sets Shipped on what is On the Train. (Only a tag pushed with a workflow's own `GITHUB_TOKEN` fires nothing.) In office and site (the repos that cut
   release tags) the handler reads the commits between the previous release tag (by week, then patch number) and this
   one, finds the PRs they name, and sets each PR's issue to Hotfixed when the PR merged into `main` from a branch that
   is not `train/*` or `take-main/*`, by one of ours, with a `closes` or last-part done line. An `unsure` PR gets a note

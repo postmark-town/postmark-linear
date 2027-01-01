@@ -2,8 +2,8 @@
 # same SHA on both lines below. pull_request_target so a fork's PR is seen too; the handler never runs PR code, and
 # acts only for our own authors. It runs dry (it says what it would do) until postmark-town's variable
 # LINEAR_HANDLER_LIVE is 1: the cutover is that one variable, set in the same sitting Linear's own automations go off.
-# A hand-pushed release/* tag (a hotfix's) fires the push trigger: the handler sets the tag's hotfix PRs' issues to
-# Hotfixed (STAR-203). A tag pushed with GITHUB_TOKEN (the weekly ship's own) fires nothing; the ship-week skill sets Shipped.
+# A release/* tag fires the push trigger, a hotfix's and the weekly ship's alike: the handler reads which hotfix PRs it holds. The
+# office's issues go to Hotfixed then; the website's once build.json names the tag (POS-1325). Whoever runs the ship sets Shipped.
 # Only office and site cut release tags; the town has none (its main is live on merge), so its caller needs no push trigger.
 name: linear-handler
 on:
