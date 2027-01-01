@@ -13,7 +13,7 @@
 // "linear" step fails, which is what the sentinel's probe reads; review-handler #3).
 import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { decide, decideJoin, decideTag, hasReleaseTags, isJoin, issueKeyOf, joinIntents, pathsOf, previousTag, prNumbersOf, rungOf, tagIntents, tagKind, tagOf, takesMain, namesItself, sayingOldNumber, RED_ZONE } from './handler-core.mjs';
+import { decide, decideJoin, decideTag, hasReleaseTags, isJoin, issueKeyOf, joinIntents, pathsOf, previousTag, liveAtTag, prNumbersOf, rungOf, tagIntents, tagKind, tagOf, takesMain, namesItself, sayingOldNumber, RED_ZONE } from './handler-core.mjs';
 
 import { readPr } from './event-from-pr.mjs';
 
@@ -179,7 +179,7 @@ export async function textIsOursIn(pr, opts = {}) {
 
 /**
  * A release tag pushed by hand (the caller's `on: push: tags: release/*`): every issue its hotfix PRs closed goes to
- * Hotfixed, with a note naming the tag (STAR-203). deps.linear as in handle; deps.tagPrs(repo, tag) -> { prs, why? }.
+ * Hotfixed, with a note naming the tag (STAR-203). The website's stay where they are, and the note says that it is being built (POS-1325). deps.linear as in handle; deps.tagPrs(repo, tag) -> { prs, why? }.
  * One failure (a team without the state) doesn't stop the others: it is thrown after the rest are done, so the
  * "linear" step still fails and says so.
  */
@@ -199,7 +199,7 @@ export async function handleTag(ev, deps, { dry = false, log = () => {} } = {}) 
     try {
       const issue = await (await client()).issue(key);
       if (!issue && namesItself(pr, key)) throw new Error(`not found on Linear (#${pr.number} names it)`);
-      const r = decideTag({ tag, pr, issue, kind });
+      const r = decideTag({ tag, pr, issue, kind, live: liveAtTag(repo) });
       if (issue) r.note = sayingOldNumber(r.note, key, issue);
       if (issue && r.move) {
         const stateId = await (await client()).stateId(issue.teamId, r.move);

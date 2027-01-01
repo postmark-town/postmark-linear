@@ -203,6 +203,14 @@ test('STAR-203 tag mode: a live tag sets the hotfix PR\'s issue to Hotfixed with
   assert.match(L.calls[1][2], /release\/2026-w47\.18 is live and contains postmark-office#1122/);
   assert.equal(r.did.length, 2);
 });
+test('the handler at a website tag: one note that it is being built, no move, and a second run is quiet (POS-1325)', async () => {
+  const S = 'postmark-town/postmark-site', was = 'release/2026-w47.17', tag = 'release/2026-w47.18', e = encodeURIComponent;
+  const site = { ...apiPr(1122), head: { ref: 'hotfix/x', repo: { full_name: S } } };
+  const api = async (path) => ({ [`/repos/${S}/git/matching-refs/tags/release/`]: [was, tag].map((t) => ({ ref: `refs/tags/${t}` })), [`/repos/${S}/compare/${e(was)}...${e(tag)}`]: { ahead_by: 1, commits: [{ commit: { message: 'x (#1122)' } }] }, [`/repos/${S}/pulls/1122`]: site })[path];
+  const run = (L) => handleTag(tagEvent(tag, S), { linear: L, tagPrs: (repo, t) => tagPrsWith(api, repo, t) }), L = stubLinear({ 'WLD-51': { state: 'In Review' } });
+  await run(L); assert.deepEqual(L.calls.map((c) => c[0]), ['comment']); assert.match(L.calls[0][2], /is cut and being built, and contains postmark-site#1122/);
+  const again = stubLinear({ 'WLD-51': { state: 'In Review', handlerNotes: [L.calls[0][2]] } }); await run(again); assert.deepEqual(again.calls, []);
+});
 test('STAR-203 tag mode: a re-run is quiet (already Hotfixed: nothing; the note is never posted twice)', async () => {
   const done = stubLinear({ 'WLD-51': { state: 'Hotfixed' } });
   await handleTag(tagEvent(), { linear: done, tagPrs: (repo, tag) => tagPrsWith(fakeApi(), repo, tag) });

@@ -89,6 +89,9 @@ own.
 - **A part merge** (`part N of M`, N < M) moves Queued or In Review back to Building. It never moves Backlog or Ready,
   which no lane had started. The check refuses a ready PR that carries one (above), so this is the old behaviour for a
   PR that got through anyway.
+- **The website's tag moves nothing (POS-1325).** Visitors have it only when `https://postmark.town/build.json` names it in `code_ref`, 25 to
+  50 minutes later. So each issue gets a note that the release is cut and being built, and stays where it is. The move to Hotfixed is made
+  then, by our rig's watcher, with this repository's own rules (`decideTag`). The next point is the office's.
 - **Hotfixed at the tag (STAR-203).** The caller's `on: push: tags: ["release/*"]` fires on a hand-pushed release tag
   (a tag pushed with `GITHUB_TOKEN`, the weekly ship's own, fires nothing: at a weekly ship the handler moves no issue,
   and whoever runs the ship sets Shipped on what is On the Train). In office and site (the repos that cut
