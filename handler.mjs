@@ -13,7 +13,7 @@
 // "linear" step fails, which is what the sentinel's probe reads; review-handler #3).
 import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { decide, decideJoin, decideTag, hasReleaseTags, isJoin, issueKeyOf, joinIntents, pathsOf, previousTag, prNumbersOf, rungOf, tagIntents, tagOf, takesMain, namesItself, sayingOldNumber, RED_ZONE } from './handler-core.mjs';
+import { decide, decideJoin, decideTag, hasReleaseTags, isJoin, issueKeyOf, joinIntents, pathsOf, previousTag, prNumbersOf, rungOf, tagIntents, tagKind, tagOf, takesMain, namesItself, sayingOldNumber, RED_ZONE } from './handler-core.mjs';
 
 import { readPr } from './event-from-pr.mjs';
 
@@ -84,16 +84,19 @@ export async function handle(ev, deps, { dry = false, log = () => {} } = {}) {
 
 /** The PRs a release tag contains, from a GitHub reader (api(path) -> parsed JSON): the commits between the previous
  *  release tag and this one name them (PR numbers in their subjects), and each is read whole. { prs } or { prs: [], why }
- *  when the range can't be read as a hotfix's: no previous tag, or one that is a ship's size (a ship tag has no hotfix
- *  issue to set here, and a hand reads it). */
+ *  when a week's own tag holds a ship's size (a ship has no hotfix issue to set here, and a hand reads it). Whatever else
+ *  can't be read throws: a run that moved nothing because it couldn't read the tag never ends green (POS-1325). */
 export async function tagPrsWith(api, repo, tag, { maxCommits = 250, maxPrs = 100 } = {}) {
   // matching-refs returns every match in one answer and ignores per_page and page (Truey's live read: the same 168 refs on
   // every page), so it is read once
+  const kind = tagKind(tag);
+  if (!kind) throw new Error(`${tag}: its name can't be read as a release (release/2026-w52.3 or release/y1-w31.1), so nothing was moved; set the issues by hand`);
   const names = (await api(`/repos/${repo}/git/matching-refs/tags/release/`)).map((r) => String(r.ref).replace(/^refs\/tags\//, ''));
   const prev = previousTag(tag, names);
-  if (!prev) return { prs: [], why: `no previous release tag before ${tag}, so there is no range to read` };
+  if (!prev) throw new Error(`no previous release tag before ${tag}, so there is no range to read and nothing was moved; set the issues by hand`);
   const cmp = await api(`/repos/${repo}/compare/${encodeURIComponent(prev)}...${encodeURIComponent(tag)}`);
   const r = await prsOfRange(api, repo, cmp, { range: `${prev}...${tag}`, as: 'a hotfix', maxCommits, maxPrs });
+  if (r.why && kind === 'patch') throw new Error(`${tag}: ${r.why}; nothing was moved`);
   return r.why ? r : { ...r, prev };
 }
 

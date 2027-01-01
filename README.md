@@ -57,7 +57,7 @@ exists.
 
 ## What fails, and what that means
 The job has two steps. **`linear`** fails only when the handler could not act: Linear down for longer than about a minute, a bad
-secret or none, an unknown state, a release tag or a join whose PR names an issue Linear doesn't have, or a pull
+secret or none, an unknown state, a release tag it can't read, a release tag or a join whose PR names an issue Linear doesn't have, or a pull
 request inside a join that GitHub didn't answer about. That is the alarm, and
 the job summary says why. **`done line`** fails when the PR's done line needs fixing, which is the PR author's to fix and never
 an alarm.
@@ -96,8 +96,10 @@ own.
   one, finds the PRs they name, and sets each PR's issue to Hotfixed when the PR merged into `main` from a branch that
   is not `train/*` or `take-main/*`, by one of ours, with a `closes` or last-part done line. An `unsure` PR gets a note
   only. It moves from Building, In Review, On the Train or Awaiting Settlement, never from a done-type state or the
-  red zone, and leaves one note naming the tag. A range with no previous tag, or ship-sized (250 commits, 100 PRs), is
-  read by a hand; a `(#N)` that is not a PR here is skipped with a line in the job summary. **Limits:** Hotfixed is set
+  red zone, and leaves one note naming the tag. Both kinds of names are read, `release/2026-w54.1` and, by the town's age,
+  `release/y1-w31.1`; every old one comes before every new one. **A tag whose name can't be read, one with no tag before it, and a
+  patch tag with a ship-sized range (250 commits, 100 PRs) fail the run:** nothing was moved, and a hand does it. A week's own tag
+  with such a range is the weekly ship's, and only says so; a `(#N)` that is not a PR here is skipped with a line in the job summary. **Limits:** Hotfixed is set
   at the tag push, even if the deploy then fails or a box step is pending (SHIPPING § 3: the issue shouldn't read
   Hotfixed until it's done); the previous tag is chosen by name, not by ancestry; a rebase merge carries no `#N` and is
   missed; a revert in the range still names the reverted PR.
