@@ -35,6 +35,12 @@ Nobody does, and the repository's history of rules shows it if somebody did.
 `HANDLER_DRY=1 node handler.mjs <event.json>` says what it would do and changes nothing; it needs `LINEAR_APP` to look the
 issue up.
 
+**For a repository that doesn't call the handler itself,** and so needs no key of ours: `event-from-pr.mjs` reads one public pull request and
+writes the event `handler.mjs` takes. Somebody says which pull request and what happened (`opened`, `ready_for_review`,
+`converted_to_draft`, `edited` or `merged`); everything else comes from GitHub. When the pull request no longer stands as the word
+says, it writes nothing and answers `go=false`, so that a late start never undoes a newer move. The job that runs it needs the
+`done line` step too, as the reusable workflow has it.
+
 The handler's Linear app user is **handler meepling** (`134f09b4-b96c-4156-8f12-2c33a5d1ab48`), so its moves and notes read
 as the handler's, never a hand's. Every run mints with the same scopes (`read,write`): Linear returns the live token for
 the same scope set, and a mint with a different set would revoke the app's other tokens, so keep them the same.
