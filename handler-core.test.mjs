@@ -280,8 +280,9 @@ test('CORE-335: the words say Done means the piece is finished and NOT that it i
 });
 test('CORE-335: a merge into a Project\'s branch moves only from a lane\'s states, as every route does; any other state gets the ordinary merge note, never Done', () => {
   const DONE_NOTE = /is Done\. Done means the piece is finished/;
-  // a done state: the ordinary never-moved-back note, as into a train
-  for (const state of ['Done', 'Shipped', 'Hotfixed']) {
+  assert.equal(run('closed', { base: PROJECT, merged: true }, issue('Done')).note, null, 'Done is where it goes: nothing to say');
+  // another done state: the ordinary never-moved-back note, as into a train
+  for (const state of ['Shipped', 'Hotfixed']) {
     const r = run('closed', { base: PROJECT, merged: true }, issue(state));
     assert.equal(r.move, null, state);
     assert.match(r.note, new RegExp(`already ${state}; the handler never moves a done state back`), `${state}: the done-state note`);
@@ -497,6 +498,25 @@ test('STAR-203: a train copy merging for an issue already Hotfixed/Shipped/Done 
 });
 test('STAR-203 control: the other states keep the old note (a Backlog issue is still set by hand)', () => {
   assert.match(run('closed', { merged: true }, issue('Backlog')).note, /is in Backlog, not Building or In Review, so the merge moved nothing; set it by hand/);
+});
+
+// The rig's watcher moves a finishing merge too, often first. Until this, the handler then wrote "the merge moved nothing; set it by hand".
+test('a merge that finds its issue where it would take it says nothing and passes, on every route; anywhere else it speaks as before', () => {
+  const TOWN = 'postmark-town/postmark', SITE = 'postmark-town/postmark-site';
+  const routes = [[{}, 'On the Train'], [{ repo: 'postmark-town/postmark-world' }, 'On the Train'], [{ repo: 'postmark-town/postmark-world', base: 'main' }, 'Awaiting Settlement'], [{ base: PROJECT }, 'Done'],
+    [{ repo: 'postmark-town/postmark-blueprints', base: 'main' }, 'Shipped'], [{ repo: SITE, base: 'main', files: ['tools/x.mjs'] }, 'Shipped'], [{ repo: TOWN, base: 'main', files: ['tools/x.mjs'] }, 'Hotfixed'], [{ repo: TOWN, base: 'main', files: ['README.md'] }, 'Shipped']];
+  for (const [p, to] of routes) for (const body of ['closes WLD-51', 'part 2 of 2 · WLD-51']) {
+    const at = (state) => run('closed', { merged: true, body, ...p }, issue(state)), name = `${JSON.stringify(p)} ${body}`;
+    assert.equal(at('In Review').move, to, `control: ${name} goes to ${to}`);
+    const there = at(to);
+    assert.deepEqual([there.move, there.note, there.ladder, there.check.ok], [null, null, null, true], name); assert.match(there.check.summary, new RegExp(`WLD-51 is ${to} already`));
+    assert.match(at('Backlog').note, /set it by hand/, name);
+    for (const s of ['Hotfixed', 'Shipped', 'Done']) if (s !== to) assert.match(at(s).note, /never moves a done state back/, `${name} from ${s}`);
+  }
+  for (const body of ['unsure · WLD-51', 'no line']) assert.match(run('closed', { merged: true, body }, issue('On the Train')).note, /^Unsure/, 'it still asks');
+  // no state of its own to stand in: a hotfix waits for its tag, and so does its train copy
+  assert.match(run('closed', { merged: true, base: 'main' }, issue('On the Train')).note, /set it by hand/);
+  assert.match(run('closed', { merged: true }, { ...issue('On the Train'), handlerNotes: ['postmark-office#50 merged to main as a hotfix and closes WLD-51; Hotfixed is set at its tag, by the handler (SHIPPING § 5). The state holds.'] }).note, /set it by hand/);
 });
 
 // ── STAR-203 rule 2: a train copy of a hotfix that is on main does not move the issue (the POS-1081 shape) ──

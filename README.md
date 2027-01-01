@@ -64,6 +64,7 @@ own.
 ## The rules a merge must pass (review-handler, 10-14)
 - The done line and the branch name the same issue.
 - `closes` moves an issue only from Building or In Review.
+  An issue that stands already where the merge would take it is left alone, without a note: the rig's watcher moves merges too.
 - Our author opened the PR and one of ours merged it.
 - A state the handler doesn't know is never moved out of.
 - A merge into office, site or town `main` is a hotfix: a note, and Hotfixed is set at its tag by hand. The exception
